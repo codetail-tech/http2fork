@@ -26,6 +26,7 @@
 #include <sys/wait.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include "http2_connection.h"
 
 #define ISspace(x) isspace((int)(x))
 
@@ -46,6 +47,22 @@ void not_found(int);
 void serve_file(int, const char *);
 int startup(u_short *);
 void unimplemented(int);
+void handle_http2_connection(int client);
+
+/**********************************************************************/
+/* Handle an HTTP/2 connection.
+ * Parameters: the client socket descriptor */
+/**********************************************************************/
+void handle_http2_connection(int client)
+{
+    http2_connection_t *conn = http2_connection_create(client);
+    if (conn == NULL) {
+        fprintf(stderr, "HTTP/2: failed to create connection\n");
+        return;
+    }
+    http2_connection_run(conn);
+    http2_connection_destroy(conn);
+}
 
 /**********************************************************************/
 /* A request has caused a call to accept() on the server port to
@@ -66,6 +83,37 @@ void accept_request(void *arg)
                        * program */
     char *query_string = NULL;
 
+    /* Detect protocol (Requirement 9.1, 9.4) */
+    size_t peek_len = 0;
+    protocol_type_t proto = detect_protocol(client, buf, &peek_len);
+
+    if (proto == PROTO_HTTP2_DIRECT) {
+        /* Direct HTTP/2 connection */
+        handle_http2_connection(client);
+        close(client);
+        return;
+    }
+
+    if (proto == PROTO_HTTP2_UPGRADE) {
+        /* h2c upgrade: consume the peeked HTTP/1.1 request, send 101, then HTTP/2 */
+        /* Drain the peeked data from the socket */
+        char drain[1024];
+        recv(client, drain, sizeof(drain), 0);
+        /* Discard remaining headers */
+        int gl;
+        do {
+            gl = get_line(client, drain, sizeof(drain));
+        } while (gl > 0 && strcmp("\n", drain));
+
+        /* Send 101 Switching Protocols (Requirement 9.2, 9.5) */
+        if (http2_send_upgrade_response(client) == 0) {
+            handle_http2_connection(client);
+        }
+        close(client);
+        return;
+    }
+
+    /* HTTP/1.0 path - original logic (Requirement 9.4) */
     numchars = get_line(client, buf, sizeof(buf));
     i = 0; j = 0;
     while (!ISspace(buf[i]) && (i < sizeof(method) - 1))
