@@ -1,101 +1,110 @@
-A mirror for tinyhttpd(Tinyhttpd非官方镜像,Fork自[sourceForge](https://sourceforge.net/projects/tiny-httpd/),仅供学习)
+# TinyHTTPD with HTTP/2 Support
 
-测试CGI时需要本机安装PERL，同时安装perl-cgi
+基于 [Tinyhttpd](https://sourceforge.net/projects/tiny-httpd/) 的教学项目，新增了 HTTP/2 协议支持。用 C 语言实现，适合学习 HTTP/2 协议原理和网络编程。
 
-### Prepare 
-Compile for Linux
+A learning-oriented HTTP server based on Tinyhttpd, extended with HTTP/2 protocol support. Written in C, great for understanding HTTP/2 internals and network programming.
+
+## Features / 功能特性
+
+- HTTP/2 binary framing (二进制分帧)
+- HPACK header compression with Huffman encoding (HPACK 头部压缩)
+- Stream multiplexing (流多路复用)
+- Flow control (流量控制)
+- HTTP/2 direct connection and h2c upgrade (直连和 h2c 升级)
+- Backward compatible with HTTP/1.0 (向后兼容 HTTP/1.0)
+- Static file serving and CGI support (静态文件和 CGI)
+
+## Build / 编译
+
+```bash
+make httpd
 ```
- To compile for Linux:
-  1) Comment out the #include <pthread.h> line.
-  2) Comment out the line that defines the variable newthread.
-  3) Comment out the two lines that run pthread_create().
-  4) Uncomment the line that runs accept_request().
-  5) Remove -lsocket from the Makefile.
+
+## Run / 运行
+
+```bash
+./httpd 4000
 ```
 
-<p>&nbsp; &nbsp; &nbsp;每个函数的作用：</p>
-<p>&nbsp; &nbsp; &nbsp;accept_request: &nbsp;处理从套接字上监听到的一个 HTTP 请求，在这里可以很大一部分地体现服务器处理请求流程。</p>
-<p>&nbsp; &nbsp; &nbsp;bad_request: 返回给客户端这是个错误请求，HTTP 状态吗 400 BAD REQUEST.</p>
-<p>&nbsp; &nbsp; &nbsp;cat: 读取服务器上某个文件写到 socket 套接字。</p>
-<p>&nbsp; &nbsp; &nbsp;cannot_execute: 主要处理发生在执行 cgi 程序时出现的错误。</p>
-<p>&nbsp; &nbsp; &nbsp;error_die: 把错误信息写到 perror 并退出。</p>
-<p>&nbsp; &nbsp; &nbsp;execute_cgi: 运行 cgi 程序的处理，也是个主要函数。</p>
-<p>&nbsp; &nbsp; &nbsp;get_line: 读取套接字的一行，把回车换行等情况都统一为换行符结束。</p>
-<p>&nbsp; &nbsp; &nbsp;headers: 把 HTTP 响应的头部写到套接字。</p>
-<p>&nbsp; &nbsp; &nbsp;not_found: 主要处理找不到请求的文件时的情况。</p>
-<p>&nbsp; &nbsp; &nbsp;sever_file: 调用 cat 把服务器文件返回给浏览器。</p>
-<p>&nbsp; &nbsp; &nbsp;startup: 初始化 httpd 服务，包括建立套接字，绑定端口，进行监听等。</p>
-<p>&nbsp; &nbsp; &nbsp;unimplemented: 返回给浏览器表明收到的 HTTP 请求所用的 method 不被支持。</p>
-<p><br>
-</p>
-<p>&nbsp; &nbsp; &nbsp;建议源码阅读顺序： main -&gt; startup -&gt; accept_request -&gt; execute_cgi, 通晓主要工作流程后再仔细把每个函数的源码看一看。</p>
-<p><br>
-</p>
-<h4>&nbsp; &nbsp; &nbsp;工作流程</h4>
-<p>&nbsp; &nbsp; &nbsp;（1） 服务器启动，在指定端口或随机选取端口绑定 httpd 服务。</p>
-<p>&nbsp; &nbsp; &nbsp;（2）收到一个 HTTP 请求时（其实就是 listen 的端口 accpet 的时候），派生一个线程运行 accept_request 函数。</p>
-<p>&nbsp; &nbsp; &nbsp;（3）取出 HTTP 请求中的 method (GET 或 POST) 和 url,。对于 GET 方法，如果有携带参数，则 query_string 指针指向 url 中 ？ 后面的 GET 参数。</p>
-<p>&nbsp; &nbsp; &nbsp;（4） &#26684;式化 url 到 path 数组，表示浏览器请求的服务器文件路径，在 tinyhttpd 中服务器文件是在 htdocs 文件夹下。当 url 以 / 结尾，或 url 是个目录，则默认在 path 中加上 index.html，表示访问主页。</p>
-<p>&nbsp; &nbsp; &nbsp;（5）如果文件路径合法，对于无参数的 GET 请求，直接输出服务器文件到浏览器，即用 HTTP &#26684;式写到套接字上，跳到（10）。其他情况（带参数 GET，POST 方式，url 为可执行文件），则调用 excute_cgi 函数执行 cgi 脚本。</p>
-<p>&nbsp; &nbsp; （6）读取整个 HTTP 请求并丢弃，如果是 POST 则找出 Content-Length. 把 HTTP 200 &nbsp;状态码写到套接字。</p>
-<p>&nbsp; &nbsp; （7） 建立两个管道，cgi_input 和 cgi_output, 并 fork 一个进程。</p>
-<p>&nbsp; &nbsp; （8） 在子进程中，把 STDOUT 重定向到 cgi_outputt 的写入端，把 STDIN 重定向到 cgi_input 的读取端，关闭 cgi_input 的写入端 和 cgi_output 的读取端，设置 request_method 的环境变量，GET 的话设置 query_string 的环境变量，POST 的话设置 content_length 的环境变量，这些环境变量都是为了给 cgi 脚本调用，接着用 execl 运行 cgi 程序。</p>
-<p>&nbsp; &nbsp; （9） 在父进程中，关闭 cgi_input 的读取端 和 cgi_output 的写入端，如果 POST 的话，把 POST 数据写入 cgi_input，已被重定向到 STDIN，读取 cgi_output 的管道输出到客户端，该管道输入是 STDOUT。接着关闭所有管道，等待子进程结束。这一部分比较乱，见下图说明：</p>
-<p><br>
-</p>
-<p><img src="http://img.blog.csdn.net/20141226173222750?watermark/2/text/aHR0cDovL2Jsb2cuY3Nkbi5uZXQvamNqYzkxOA==/font/5a6L5L2T/fontsize/400/fill/I0JBQkFCMA==/dissolve/70/gravity/Center" width="484" height="222" alt=""><br>
-</p>
-<p>图 1 &nbsp; &nbsp;管道初始状态</p>
-<p><br>
-</p>
-<p><img src="http://img.blog.csdn.net/20141226161119981?watermark/2/text/aHR0cDovL2Jsb2cuY3Nkbi5uZXQvamNqYzkxOA==/font/5a6L5L2T/fontsize/400/fill/I0JBQkFCMA==/dissolve/70/gravity/Center" alt=""></p>
-<p> 图 2 &nbsp;管道最终状态&nbsp;</p>
-<p><br>
-</p>
-<p>&nbsp; &nbsp; （10） 关闭与浏览器的连接，完成了一次 HTTP 请求与回应，因为 HTTP 是无连接的。</p>
-<p><br>
-</p>
+The server listens on the specified port (e.g. 4000).
 
-以下内容来自源作者:
+## Test / 测试
 
-  This software is copyright 1999 by J. David Blackstone.  Permission
-is granted to redistribute and modify this software under the terms of
-the GNU General Public License, available at http://www.gnu.org/ .
+```bash
+# Run all tests (unit + property-based)
+make test
 
-  If you use this software or examine the code, I would appreciate
-knowing and would be overjoyed to hear about it at
-jdavidb@sourceforge.net .
+# Run only property-based tests
+make test-pbt
 
-  This software is not production quality.  It comes with no warranty
-of any kind, not even an implied warranty of fitness for a particular
-purpose.  I am not responsible for the damage that will likely result
-if you use this software on your computer system.
+# Manual HTTP/2 test with curl
+curl --http2-prior-knowledge http://localhost:4000/index.html
 
-  I wrote this webserver for an assignment in my networking class in
-1999.  We were told that at a bare minimum the server had to serve
-pages, and told that we would get extra credit for doing "extras."
-Perl had introduced me to a whole lot of UNIX functionality (I learned
-sockets and fork from Perl!), and O'Reilly's lion book on UNIX system
-calls plus O'Reilly's books on CGI and writing web clients in Perl got
-me thinking and I realized I could make my webserver support CGI with
-little trouble.
+# HTTP/1.0 backward compatibility
+curl --http1.0 http://localhost:4000/index.html
 
-  Now, if you're a member of the Apache core group, you might not be
-impressed.  But my professor was blown over.  Try the color.cgi sample
-script and type in "chartreuse."  Made me seem smarter than I am, at
-any rate. :)
+# Multiplexed requests
+curl --http2-prior-knowledge http://localhost:4000/index.html http://localhost:4000/README
+```
 
-  Apache it's not.  But I do hope that this program is a good
-educational tool for those interested in http/socket programming, as
-well as UNIX system calls.  (There's some textbook uses of pipes,
-environment variables, forks, and so on.)
+## Project Structure / 项目结构
 
-  One last thing: if you look at my webserver or (are you out of
-mind?!?) use it, I would just be overjoyed to hear about it.  Please
-email me.  I probably won't really be releasing major updates, but if
-I help you learn something, I'd love to know!
+| File | Description |
+|------|-------------|
+| `httpd.c` | Main server, protocol detection, HTTP/1.0 handler |
+| `http2_connection.c/h` | HTTP/2 connection lifecycle and frame dispatch |
+| `http2_frame.c/h` | Frame parsing and serialization (RFC 7540) |
+| `hpack.c/h` | HPACK header compression (RFC 7541) |
+| `http2_stream.c/h` | Stream management and state machine |
+| `http2_flow.c/h` | Flow control |
+| `http2_settings.c/h` | SETTINGS frame handling |
+| `http2_types.h` | Shared types, constants, error codes |
+| `test_*.c` | Unit tests and property-based tests |
 
-  Happy hacking!
+## Architecture / 架构
 
-                                   J. David Blackstone
+```
+Client Request
+      │
+      ▼
+Protocol Detector ──→ HTTP/1.0 Handler (original logic)
+      │
+      ▼
+HTTP/2 Connection Handler
+      ├── Frame Parser / Serializer
+      ├── HPACK Encoder / Decoder
+      ├── Stream Manager
+      ├── Flow Controller
+      └── Settings Handler
+```
 
+## Property-Based Tests / 属性测试
+
+The project uses property-based testing to verify correctness properties derived from RFC 7540 and RFC 7541:
+
+| Property | Description |
+|----------|-------------|
+| 1 | Frame parse/serialize roundtrip (帧解析序列化往返一致性) |
+| 2 | HPACK encode/decode roundtrip (HPACK 编解码往返一致性) |
+| 3 | Huffman encode/decode roundtrip (Huffman 编解码往返一致性) |
+| 4 | Stream ID validation (流 ID 验证规则) |
+| 5 | Stream state transitions (流状态转换正确性) |
+| 6 | Concurrent stream limits (并发流数量限制) |
+| 7 | Flow control window invariants (流量控制窗口不变量) |
+| 8 | Flow control blocking behavior (流量控制阻塞行为) |
+| 9 | SETTINGS parameter validation (SETTINGS 参数验证) |
+| 10 | GOAWAY frame correctness (GOAWAY 帧正确性) |
+| 11 | PING response correctness (PING 响应正确性) |
+| 12 | Protocol upgrade response format (协议升级响应格式) |
+| 13 | Connection preface validation (连接前言验证) |
+
+## Prerequisites / 依赖
+
+- GCC with C99 support
+- pthreads
+- Perl + perl-CGI (for CGI scripts)
+
+## Credits
+
+Original Tinyhttpd by J. David Blackstone (1999), licensed under GPL.
+HTTP/2 support added as a learning exercise following RFC 7540 and RFC 7541.
